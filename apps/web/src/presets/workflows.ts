@@ -1,0 +1,302 @@
+import type { DagGraph, NodeKind, PortType, ExecutionTarget } from '../types/alkyvo';
+
+export interface NodeCatalogEntry {
+  kind: NodeKind;
+  label: string;
+  category: 'Input / Output' | 'Audio & Speech AI' | 'Vision & Image AI' | 'Document & OCR AI';
+  inputPort: PortType | null;
+  outputPort: PortType;
+  defaultTarget: ExecutionTarget;
+  description: string;
+  defaultParams: Record<string, unknown>;
+}
+
+export const NODE_CATALOG: Record<NodeKind, NodeCatalogEntry> = {
+  FileInput: {
+    kind: 'FileInput',
+    label: 'File Input (OPFS / Stream)',
+    category: 'Input / Output',
+    inputPort: null,
+    outputPort: 'BinaryBlob',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Zero-copy binary ingestion via Origin Private File System with BLAKE3 fingerprinting.',
+    defaultParams: { source: 'opfs' },
+  },
+  AudioDecode: {
+    kind: 'AudioDecode',
+    label: 'Rust Audio PCM Decoder',
+    category: 'Audio & Speech AI',
+    inputPort: 'BinaryBlob',
+    outputPort: 'AudioPcm',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Decodes WAV/MP3 audio and resamples to 16 kHz mono f32 PCM + waveform peaks.',
+    defaultParams: { target_sample_rate: 16000, peak_buckets: 96 },
+  },
+  WhisperTranscribe: {
+    kind: 'WhisperTranscribe',
+    label: 'Whisper AI Speech-to-Text',
+    category: 'Audio & Speech AI',
+    inputPort: 'AudioPcm',
+    outputPort: 'SubtitleTrack',
+    defaultTarget: 'LocalWebGpu',
+    description: 'Open-weight Whisper multilingual transcription with word/chunk timestamps on WebGPU.',
+    defaultParams: { model: 'Xenova/whisper-tiny', language: 'auto', chunk_length_s: 30 },
+  },
+  SubtitleFormatter: {
+    kind: 'SubtitleFormatter',
+    label: 'Rust Subtitle Generator (.srt/.vtt)',
+    category: 'Audio & Speech AI',
+    inputPort: 'SubtitleTrack',
+    outputPort: 'ExtractedText',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Sub-millisecond Rust Wasm formatter emitting synchronized SRT and WebVTT tracks.',
+    defaultParams: { format: 'srt', offset_ms: 0, max_chars_per_line: 42 },
+  },
+  TextSummarizer: {
+    kind: 'TextSummarizer',
+    label: 'Transcript & Key-Point Analyzer',
+    category: 'Audio & Speech AI',
+    inputPort: 'ExtractedText',
+    outputPort: 'StructuredJson',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Extracts executive summary, key takeaways, chapters, and speaking-rate analytics.',
+    defaultParams: { max_key_points: 5 },
+  },
+  ImageDecode: {
+    kind: 'ImageDecode',
+    label: 'Rust Image Decoder',
+    category: 'Vision & Image AI',
+    inputPort: 'BinaryBlob',
+    outputPort: 'ImageRgba',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Decodes PNG, JPEG, or WebP frames into RGBA8 pixel buffers.',
+    defaultParams: {},
+  },
+  AiBackgroundRemoval: {
+    kind: 'AiBackgroundRemoval',
+    label: 'Vision AI Background Removal',
+    category: 'Vision & Image AI',
+    inputPort: 'ImageRgba',
+    outputPort: 'ImageRgba',
+    defaultTarget: 'LocalWebGpu',
+    description: 'High-precision foreground alpha matte segmentation (MODNet / RMBG) via WebGPU + Wasm.',
+    defaultParams: { model: 'Xenova/modnet', feather_radius: 1 },
+  },
+  RustImageTransform: {
+    kind: 'RustImageTransform',
+    label: 'Rust Wasm Resize & Backdrop',
+    category: 'Vision & Image AI',
+    inputPort: 'ImageRgba',
+    outputPort: 'ImageRgba',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'SIMD-accelerated resize, crop, contrast/color grading, and alpha backdrop compositing.',
+    defaultParams: {
+      backdrop_mode: 'transparent',
+      resize_width: null,
+      brightness: 0,
+      contrast: 0,
+    },
+  },
+  ImageEncode: {
+    kind: 'ImageEncode',
+    label: 'PNG / WebP Encoder',
+    category: 'Vision & Image AI',
+    inputPort: 'ImageRgba',
+    outputPort: 'BinaryBlob',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Encodes processed RGBA frames into transparent PNG or lossless WebP.',
+    defaultParams: { output_format: 'png' },
+  },
+  PdfOcrExtractor: {
+    kind: 'PdfOcrExtractor',
+    label: 'PDF & Wasm OCR Extractor',
+    category: 'Document & OCR AI',
+    inputPort: 'BinaryBlob',
+    outputPort: 'ExtractedText',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Multi-page PDF layout extraction (PDF.js) and scanned image OCR (Tesseract Wasm).',
+    defaultParams: { ocr_lang: 'eng+fra' },
+  },
+  StructuredDataParser: {
+    kind: 'StructuredDataParser',
+    label: 'Rust Table & Entity Parser',
+    category: 'Document & OCR AI',
+    inputPort: 'ExtractedText',
+    outputPort: 'StructuredJson',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Extracts CSV/Markdown tables, monetary amounts, dates, emails, and structured JSON.',
+    defaultParams: { extract_tables: true, extract_entities: true },
+  },
+  CloudSyncExport: {
+    kind: 'CloudSyncExport',
+    label: 'Artifact Export & Cloud Sync',
+    category: 'Input / Output',
+    inputPort: 'BinaryBlob',
+    outputPort: 'BinaryBlob',
+    defaultTarget: 'LocalWasmSimd',
+    description: 'Exports artifacts for 1-click download and optionally syncs to Cloud Rust storage.',
+    defaultParams: { sync_cloud: false },
+  },
+};
+
+export const OFFICIAL_WORKFLOW_PRESETS: DagGraph[] = [
+  {
+    id: 'wf-audio-whisper',
+    name: 'Whisper AI Audio → Subtitles & Summary',
+    description:
+      'Decodes WAV/MP3 audio, runs Whisper AI speech recognition on WebGPU, and generates synchronized .srt/.vtt subtitles plus structured key points.',
+    routing_policy: 'AutoHybrid',
+    nodes: [
+      {
+        id: 'n-input',
+        kind: 'FileInput',
+        label: 'Audio Source',
+        params: { accept: 'audio/*' },
+        position: { x: 40, y: 170 },
+      },
+      {
+        id: 'n-decode',
+        kind: 'AudioDecode',
+        label: '16kHz PCM Decode',
+        params: { target_sample_rate: 16000 },
+        position: { x: 300, y: 170 },
+      },
+      {
+        id: 'n-whisper',
+        kind: 'WhisperTranscribe',
+        label: 'Whisper AI (WebGPU)',
+        params: { model: 'Xenova/whisper-tiny', language: 'auto' },
+        position: { x: 570, y: 170 },
+      },
+      {
+        id: 'n-srt',
+        kind: 'SubtitleFormatter',
+        label: 'SRT / VTT Formatter',
+        params: { format: 'srt', offset_ms: 0, max_chars_per_line: 42 },
+        position: { x: 860, y: 80 },
+      },
+      {
+        id: 'n-summary',
+        kind: 'TextSummarizer',
+        label: 'Executive Summary',
+        params: { max_key_points: 5 },
+        position: { x: 860, y: 260 },
+      },
+      {
+        id: 'n-export',
+        kind: 'CloudSyncExport',
+        label: 'Export Subtitles & JSON',
+        params: { sync_cloud: false },
+        position: { x: 1150, y: 170 },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'n-input', source_port: 'out', target: 'n-decode', target_port: 'in' },
+      { id: 'e2', source: 'n-decode', source_port: 'out', target: 'n-whisper', target_port: 'in' },
+      { id: 'e3', source: 'n-whisper', source_port: 'out', target: 'n-srt', target_port: 'in' },
+      { id: 'e4', source: 'n-whisper', source_port: 'out', target: 'n-summary', target_port: 'in' },
+      { id: 'e5', source: 'n-srt', source_port: 'out', target: 'n-export', target_port: 'in' },
+      { id: 'e6', source: 'n-summary', source_port: 'out', target: 'n-export', target_port: 'in' },
+    ],
+  },
+  {
+    id: 'wf-image-cutout',
+    name: 'Vision AI Cutout → Rust Wasm Studio Backdrop',
+    description:
+      'Segments foreground subject with Vision AI, composites alpha matte in Rust WebAssembly, applies color/resize transforms, and exports crisp PNG/WebP.',
+    routing_policy: 'AutoHybrid',
+    nodes: [
+      {
+        id: 'n-img-in',
+        kind: 'FileInput',
+        label: 'Image Batch Input',
+        params: { accept: 'image/*' },
+        position: { x: 40, y: 170 },
+      },
+      {
+        id: 'n-img-dec',
+        kind: 'ImageDecode',
+        label: 'RGBA8 Decode',
+        params: {},
+        position: { x: 280, y: 170 },
+      },
+      {
+        id: 'n-img-ai',
+        kind: 'AiBackgroundRemoval',
+        label: 'MODNet AI Cutout',
+        params: { model: 'Xenova/modnet', feather_radius: 1 },
+        position: { x: 520, y: 170 },
+      },
+      {
+        id: 'n-img-xform',
+        kind: 'RustImageTransform',
+        label: 'Rust Alpha & Resize',
+        params: { backdrop_mode: 'transparent', brightness: 0, contrast: 4 },
+        position: { x: 780, y: 170 },
+      },
+      {
+        id: 'n-img-enc',
+        kind: 'ImageEncode',
+        label: 'PNG / WebP Encode',
+        params: { output_format: 'png' },
+        position: { x: 1030, y: 170 },
+      },
+      {
+        id: 'n-img-exp',
+        kind: 'CloudSyncExport',
+        label: 'Studio Export',
+        params: { sync_cloud: false },
+        position: { x: 1270, y: 170 },
+      },
+    ],
+    edges: [
+      { id: 'ei1', source: 'n-img-in', source_port: 'out', target: 'n-img-dec', target_port: 'in' },
+      { id: 'ei2', source: 'n-img-dec', source_port: 'out', target: 'n-img-ai', target_port: 'in' },
+      { id: 'ei3', source: 'n-img-ai', source_port: 'out', target: 'n-img-xform', target_port: 'in' },
+      { id: 'ei4', source: 'n-img-xform', source_port: 'out', target: 'n-img-enc', target_port: 'in' },
+      { id: 'ei5', source: 'n-img-enc', source_port: 'out', target: 'n-img-exp', target_port: 'in' },
+    ],
+  },
+  {
+    id: 'wf-doc-intelligence',
+    name: 'PDF & Scan OCR → Structured Tables, CSV & JSON',
+    description:
+      'Extracts multi-page PDF layouts or scanned images via Wasm OCR, parses tables, amounts, and dates in Rust, and syncs structured JSON/CSV.',
+    routing_policy: 'AutoHybrid',
+    nodes: [
+      {
+        id: 'n-doc-in',
+        kind: 'FileInput',
+        label: 'PDF / Scan Input',
+        params: { accept: '.pdf,image/*' },
+        position: { x: 60, y: 170 },
+      },
+      {
+        id: 'n-doc-ocr',
+        kind: 'PdfOcrExtractor',
+        label: 'PDF.js / Tesseract OCR',
+        params: { ocr_lang: 'eng+fra' },
+        position: { x: 360, y: 170 },
+      },
+      {
+        id: 'n-doc-parse',
+        kind: 'StructuredDataParser',
+        label: 'Rust Structured Parser',
+        params: { extract_tables: true, extract_entities: true },
+        position: { x: 680, y: 170 },
+      },
+      {
+        id: 'n-doc-exp',
+        kind: 'CloudSyncExport',
+        label: 'CSV / JSON / Cloud Sync',
+        params: { sync_cloud: true },
+        position: { x: 1000, y: 170 },
+      },
+    ],
+    edges: [
+      { id: 'ed1', source: 'n-doc-in', source_port: 'out', target: 'n-doc-ocr', target_port: 'in' },
+      { id: 'ed2', source: 'n-doc-ocr', source_port: 'out', target: 'n-doc-parse', target_port: 'in' },
+      { id: 'ed3', source: 'n-doc-parse', source_port: 'out', target: 'n-doc-exp', target_port: 'in' },
+    ],
+  },
+];
